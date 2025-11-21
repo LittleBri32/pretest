@@ -1,34 +1,69 @@
-from django.shortcuts import render
-from django.http import HttpResponseBadRequest, JsonResponse
-from rest_framework.decorators import api_view
-from .models import Order
+import json
+from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+from django.db import transaction
+from django.utils import timezone
+from .models import Order, Product
 from .decorators import check_token
 
-
-
-ACCEPTED_TOKEN = ("omni_pretest_token")
-
-
-@api_view(["POST"])
+@csrf_exempt
 @check_token
 def import_order(request):
-    try:
-        order_number = request.data.get("order_number")
-        total_price = request.data.get("total_price")
-        created_time = request.data.get("created_time")
-        updated_time = request.data.get("updated_time")
+    if request.method == 'POST':
+        try:
+            data = json.loads(request.body)
+            
+            order_ref = data.get('id')
+            price = data.get('price')
+            products_data = data.get('products', [])
 
-        if not all([order_number, total_price, created_time, updated_time]):
-            return JsonResponse({'error': 'Missing required fields'}, status = 400)
+            if not order_ref or price is None:
+                return JsonResponse({'error': 'Missing required fields (id, price)'}, status=400)
 
-        order = Order.objects.create(
-            order_number = order_number,
-            total_price  = total_price,
-            created_time = created_time,
-            updated_time = updated_time
-        )
+            now = timezone.now()
 
-        return JsonResponse({'message': 'Order created successfully', 'id': order.id}, status = 200)
+            with transaction.atomic():
+                order = Order.objects.filter(order_number=order_ref).first()
+                
+                if order:
+                    order.total_price = price
+                    order.updated_time = now
+                    order.save()
+                    created = False
+                else:
+                    order = Order.objects.create(
+                        order_number=order_ref,
+                        total_price=price,
+                        created_time=now,
+                        updated_time=now
+                    )
+                    created = True
 
-    except Exception as e:
-        return JsonResponse({'error': str(e)}, status = 400)
+                products_to_add = []
+                
+                for prod_data in products_data:
+                    p_name = prod_data.get('name')
+                    p_price = prod_data.get('price')
+                    
+                    if p_name and p_price is not None:
+                        product, _ = Product.objects.get_or_create(
+                            name=p_name,
+                            defaults={'price': p_price}
+                        )
+                        products_to_add.append(product)
+                
+                if products_to_add:
+                    order.products.set(products_to_add)
+
+            status_msg = 'created' if created else 'updated'
+            return JsonResponse({'message': f'Order {status_msg} successfully'}, status=200)
+
+        except json.JSONDecodeError:
+            return JsonResponse({'error': 'Invalid JSON'}, status=400)
+        except Exception as e:
+            return JsonResponse({'error': str(e)}, status=500)
+
+    return JsonResponse({'error': 'Method not allowed'}, status=405)
+
+
+

@@ -11,8 +11,8 @@ class Product(models.Model):
 class Order(models.Model):
     order_number = models.CharField(max_length = 50, unique = True)
     total_price = models.DecimalField(max_digits = 10, decimal_places = 2)
-    created_time = models.DateTimeField(auto_now_add = True)
-    updated_time = models.DateTimeField(auto_now = True)
+    created_time = models.DateTimeField()
+    updated_time = models.DateTimeField()
     
     # 關聯 (一個訂單包含多個產品，一個產品可屬於多個訂單)
     products = models.ManyToManyField(Product, related_name = "orders")
